@@ -1,9 +1,11 @@
+import time
+import threading
 from queue import Queue
 from dataclasses import dataclass
 from enum import Enum
-import threading
-from url_expander import replace_urls_with_content
-from llm import stream_response
+from typing import Any
+from text.url_expander import replace_urls_with_content
+from llm.service import LLMService
 
 class MessageType(Enum):
     STATUS = "status"
@@ -18,9 +20,10 @@ class Message:
 
 class TextAnalyzer:
 
-    def __init__(self, queue: Queue[Message]) -> None:
+    def __init__(self, queue: Queue[Message], config: dict[str, Any]) -> None:
         self.queue = queue
         self.is_running = False
+        self.llm_service = LLMService(llm_config=config["llm"])
 
     def _emit(self, message_type: MessageType, payload: str) -> None:
         message = Message(type=message_type, payload=payload)
@@ -36,7 +39,14 @@ class TextAnalyzer:
         self.is_running = True
         try:
             text = replace_urls_with_content(text, self._on_status_update)
-            stream_response(text, self._on_token)
+            self._emit(MessageType.STATUS, 'Analyzing text...')
+            start_time = time.perf_counter()
+            self.llm_service.stream_response(
+                user_prompt=text,
+                on_token=self._on_token
+            )
+            elapsed = time.perf_counter() - start_time
+            self._emit(MessageType.STATUS, f'Analysis complete in {elapsed:.1f} seconds.')
             self._emit(MessageType.END, '')
         except Exception as e:
             self._emit(MessageType.ERROR, str(e))
